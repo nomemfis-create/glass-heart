@@ -187,8 +187,8 @@ try {
 } catch (e) {}
 
 const CFG = {
-  IOR: 1.5, DISP: 0.012, BLUR: 0.006, LIGHT_T: 0.12, LIGHT_R: 1.0, LIFT_R: 0.024,
-  BUMP: 0.016, CLOUDS: 1.0, FINE: 0.8, FINE_FREQ: 6.0, CONE: 0.50,
+  IOR: 1.5, DISP: 0.012, BLUR: 0.006, LIGHT_T: 0.22, LIGHT_R: 1.0, LIFT_R: 0.024,
+  BUMP: 0.016, CLOUDS: 1.0, FINE: 0.8, FINE_FREQ: 6.0, CONE: 0.36,
   FOV: 30, R_FIT: 1.42, BR: 1.55, MAX_PIXELS: 1.7e6,
 };
 for (const [k, v] of new URLSearchParams(location.search)) if (k in CFG && isFinite(+v)) CFG[k] = +v;
@@ -208,8 +208,8 @@ const float IOR=${f(CFG.IOR)}, DISP=${f(CFG.DISP)}, BLUR=${f(CFG.BLUR)};
 // поглощение на единицу толщины: цвет стекла
 const vec3 ABS_HEART=vec3(0.03,0.34,0.20);   // розовое
 const vec3 ABS_RINGS=vec3(0.03,0.10,0.30);   // шампань
-const vec3 ABS_ROOT =vec3(0.04,0.60,1.70);   // морковное
-const vec3 ABS_LEAF =vec3(3.20,0.45,2.40);   // зелёная ботва
+const vec3 ABS_ROOT =vec3(0.02,0.75,2.20);   // морковное
+const vec3 ABS_LEAF =vec3(7.00,0.80,5.50);   // зелёная ботва
 const float CARROT_DY=0.22;
 
 uniform vec2 uRes;
@@ -321,7 +321,7 @@ vec3 backdrop(vec2 S,float bl){
   float out1=max(e.x,e.y);
   float sb=bl*2.0;
   float card=smoothstep(0.24-sb,0.31+sb,out1)*(1.0-smoothstep(0.40-sb,0.58+sb,out1));
-  c=mix(c,toLin(vec3(14.,10.,13.)),card*0.5);
+  c=mix(c,toLin(vec3(14.,10.,13.)),card*0.3);
   return c;
 }
 float box(vec2 xy,vec2 hs,float s){vec2 m=1.0-smoothstep(hs-s,hs+s,abs(xy));return m.x*m.y;}
@@ -341,9 +341,9 @@ float panel(vec3 o,vec3 d,vec3 c,vec3 n,vec2 hs,float I,float bl){
 }
 vec3 envBG(vec3 d,float bl){
   float fz=-d.z;
-  vec3 c=mix(toLin(vec3(52.,40.,48.)),toLin(vec3(26.,19.,24.)),smoothstep(-0.2,0.8,d.y));
-  c=mix(c,toLin(vec3(44.,33.,40.)),smoothstep(-0.25,-0.7,d.y));
-  c=mix(c,toLin(vec3(64.,50.,58.)),smoothstep(0.15,0.75,d.z)*(1.0-smoothstep(0.35,0.9,abs(d.y))));
+  vec3 c=mix(toLin(vec3(118.,96.,108.)),toLin(vec3(46.,35.,42.)),smoothstep(-0.2,0.8,d.y));
+  c=mix(c,toLin(vec3(150.,126.,136.)),smoothstep(-0.25,-0.7,d.y));
+  c=mix(c,toLin(vec3(170.,146.,156.)),smoothstep(0.15,0.75,d.z)*(1.0-smoothstep(0.35,0.9,abs(d.y))));
   float wb=smoothstep(CONE-bl*0.6,0.85,fz);
   if(fz>0.0) c=mix(c,backdrop(d.xy/max(fz,1e-3)/0.267949,bl),wb);
   return c;
