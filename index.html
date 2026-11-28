@@ -47,12 +47,44 @@
     transition:width .5s cubic-bezier(.3,.8,.3,1),background .5s ease}
   .dots button.on i{width:22px;background:#ffffffe6}
 
+  #ld{position:fixed;inset:0;z-index:5;display:flex;flex-direction:column;align-items:center;justify-content:center;
+    background:linear-gradient(180deg,#42303c 0%,#6e5562 55%,#98808a 100%);transition:opacity .9s ease,transform .9s ease}
+  #ld.off{opacity:0;transform:scale(1.04);pointer-events:none}
+  .lw{position:relative;width:118px;height:110px;animation:lbeat 1.3s ease-in-out infinite}
+  .lw svg{position:absolute;inset:0;width:100%;height:100%;overflow:visible}
+  .lw .glow{filter:blur(14px);opacity:.55}
+  .lw .fill{fill:url(#lg);opacity:.16;animation:lfill 2.6s ease-in-out infinite}
+  .lw .line{fill:none;stroke:url(#ls);stroke-width:2.6;stroke-linecap:round;stroke-dasharray:62 38;
+    animation:ldraw 2.6s cubic-bezier(.45,.05,.35,1) infinite}
+  .lw .line2{fill:none;stroke:#ffffff2e;stroke-width:1.2}
+  @keyframes ldraw{from{stroke-dashoffset:100}to{stroke-dashoffset:-100}}
+  @keyframes lfill{0%,100%{opacity:.10}50%{opacity:.34}}
+  @keyframes lbeat{0%,100%{transform:scale(1)}14%{transform:scale(1.09)}26%{transform:scale(.98)}38%{transform:scale(1.05)}55%{transform:scale(1)}}
+  .lt{margin-top:26px;font-size:15px;letter-spacing:.02em;color:#ffffffb0}
+  .lt i{font-style:normal;display:inline-block;animation:ldot 1.4s ease-in-out infinite}
+  .lt i:nth-child(2){animation-delay:.18s}.lt i:nth-child(3){animation-delay:.36s}
+  @keyframes ldot{0%,60%,100%{opacity:.2;transform:none}30%{opacity:1;transform:translateY(-3px)}}
   #dbg{position:fixed;left:10px;top:calc(var(--top) + 60px);font:12px/1.35 ui-monospace,Consolas,monospace;
     color:#ffffffb0;pointer-events:none;display:none;white-space:pre}
 </style>
 </head>
 <body>
 <canvas id="c"></canvas>
+<div id="ld">
+  <div class="lw">
+    <svg viewBox="0 0 100 92" class="glow"><path d="M50 88C22 68 5 52 5 31C5 15 16 5 29 5C39 5 46 11 50 19C54 11 61 5 71 5C84 5 95 15 95 31C95 52 78 68 50 88Z" fill="#f6b8cf"/></svg>
+    <svg viewBox="0 0 100 92">
+      <defs>
+        <linearGradient id="lg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#fff"/><stop offset="1" stop-color="#f2b3c9"/></linearGradient>
+        <linearGradient id="ls" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#fff"/><stop offset="1" stop-color="#ffd2e2"/></linearGradient>
+      </defs>
+      <path class="fill" d="M50 88C22 68 5 52 5 31C5 15 16 5 29 5C39 5 46 11 50 19C54 11 61 5 71 5C84 5 95 15 95 31C95 52 78 68 50 88Z"/>
+      <path class="line2" d="M50 88C22 68 5 52 5 31C5 15 16 5 29 5C39 5 46 11 50 19C54 11 61 5 71 5C84 5 95 15 95 31C95 52 78 68 50 88Z"/>
+      <path class="line" pathLength="100" d="M50 88C22 68 5 52 5 31C5 15 16 5 29 5C39 5 46 11 50 19C54 11 61 5 71 5C84 5 95 15 95 31C95 52 78 68 50 88Z"/>
+    </svg>
+  </div>
+  <div class="lt">загружаю кое-что для тебя<i>.</i><i>.</i><i>.</i></div>
+</div>
 
 <div class="top" id="top">
   <div class="c1">сказал, что ты красивая: <b id="cnt">0</b> <span id="cntw">раз</span></div>
@@ -76,10 +108,10 @@ const CONFIG = {
   // shape: 0 — сердце, 1 — два кольца, 2 — морковка. Нажатие = следующая фраза,
   // после последней фразы стекло перетекает в следующую фигуру.
   SCENES: [
-    { shape: 0, phrases: ['ты красивая', 'очень красивая', 'не каждые 5 минут', 'а всегда',
-                       'и я не знаю почему нейросеть сделала сердечко в форме жопы, клянусь я не просил'] },
+    { shape: 0, phrases: ['ты красивая', 'очень красивая', 'не каждые 5 минут', 'а всегда'] },
     { shape: 1, phrases: ['я тебя очень сильно люблю', 'ты и я', 'как два звена', 'не расцепить'] },
-    { shape: 2, phrases: ['любовь', 'морковь', 'и тд и тп', 'твой хомяк'] },
+    { shape: 2, phrases: ['любовь', 'морковь', 'и тд и тп', 'твой хомяк',
+                       'и я не знаю почему нейросеть сделала сердечко в форме жопы, клянусь я не просил'] },
   ],
 };
 
@@ -558,8 +590,6 @@ function initGL() {
     return true;
   } catch (e) { console.error(e); return false; }
 }
-glOK = initGL();
-if (!glOK) cv.style.display = 'none';
 cv.addEventListener('webglcontextlost', e => { e.preventDefault(); glOK = false; });
 cv.addEventListener('webglcontextrestored', () => { glOK = initGL(); });
 
@@ -749,11 +779,23 @@ function frame(now) {
 requestAnimationFrame(frame);
 
 /* ================= СТАРТ ================= */
-setTimeout(() => {
-  document.getElementById('top').classList.add('on');
-  say(SC[0].phrases[0]);
-  beat(true);
-}, 700);
+// сначала показываем загрузку, потом считаем шум и собираем шейдер (на телефоне это заметная пауза)
+const T0 = performance.now();
+function boot() {
+  glOK = initGL();
+  if (!glOK) cv.style.display = 'none';
+  const wait = Math.max(0, 1900 - (performance.now() - T0));   // загрузку видно хотя бы ~2 с
+  setTimeout(() => {
+    const ld = document.getElementById('ld');
+    ld.classList.add('off'); setTimeout(() => ld.remove(), 1000);
+    setTimeout(() => {
+      document.getElementById('top').classList.add('on');
+      say(SC[0].phrases[0]);
+      beat(true);
+    }, 650);
+  }, wait);
+}
+requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(boot, 900)));
 </script>
 </body>
 </html>
