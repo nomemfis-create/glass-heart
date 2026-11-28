@@ -1,0 +1,759 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="theme-color" content="#3e2d39">
+<title>для тебя</title>
+<script async src="https://telegram.org/js/telegram-web-app.js" onload="window.__tgInit&&window.__tgInit()"></script>
+<style>
+  :root{
+    --top:max(env(safe-area-inset-top,0px),calc(var(--tg-safe-area-inset-top,0px) + var(--tg-content-safe-area-inset-top,0px)));
+    --bot:max(env(safe-area-inset-bottom,0px),var(--tg-safe-area-inset-bottom,0px));
+  }
+  html,body{margin:0;height:100%;overflow:hidden;background:#3e2d39;overscroll-behavior:none;touch-action:none}
+  body{background:linear-gradient(180deg,#42303c 0%,#6e5562 55%,#98808a 100%);color:#fff;
+    font-family:-apple-system,BlinkMacSystemFont,"SF Pro Display",system-ui,"Segoe UI",Roboto,sans-serif;
+    -webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent;-webkit-touch-callout:none;
+    -webkit-font-smoothing:antialiased}
+  canvas{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:none;
+    opacity:0;transition:opacity 1.4s ease}
+  canvas.on{opacity:1}
+
+  .top{position:fixed;left:0;right:0;top:calc(var(--top) + 16px);text-align:center;pointer-events:none;
+    opacity:0;transform:translateY(-6px);transition:opacity 1s ease .2s,transform 1s ease .2s}
+  .top.on{opacity:1;transform:none}
+  .c1{font-size:15px;font-weight:500;letter-spacing:-.01em;color:#ffffffd9;text-shadow:0 1px 10px #2a1a2440}
+  .c1 b{display:inline-block;font-weight:700;color:#fff;transition:transform .35s cubic-bezier(.3,1.6,.5,1)}
+  .c1 b.bump{transform:scale(1.35)}
+  .c2{margin-top:4px;font-size:13px;color:#ffffff8c;font-variant-numeric:tabular-nums}
+
+  .bottom{position:fixed;left:0;right:0;bottom:calc(var(--bot) + 26px);display:flex;flex-direction:column;
+    align-items:center;pointer-events:none}
+  #phs{position:relative;width:min(88vw,560px);height:2.3em;font-size:clamp(30px,9.4vw,50px);line-height:1.08;
+    font-weight:650;letter-spacing:-.03em}
+  .ph{position:absolute;left:0;right:0;bottom:0;text-align:center;text-shadow:0 2px 18px #2a1a2455}
+  .ph .w{display:inline-block;opacity:0;transform:translateY(.32em) scale(.97);filter:blur(10px);
+    animation:wIn 1s cubic-bezier(.2,.75,.25,1) forwards}
+  @keyframes wIn{to{opacity:1;transform:none;filter:blur(0)}}
+  .ph.out{animation:phOut .55s ease forwards}
+  @keyframes phOut{to{opacity:0;transform:translateY(-.22em);filter:blur(9px)}}
+
+  .hint{margin-top:14px;font-size:13px;color:#ffffff80;height:16px;transition:opacity .8s ease}
+  .hint.off{opacity:0}
+  .dots{margin-top:16px;display:flex;gap:2px;pointer-events:auto}
+  .dots button{all:unset;cursor:pointer;padding:10px 6px;touch-action:manipulation}
+  .dots i{display:block;width:7px;height:7px;border-radius:4px;background:#ffffff59;
+    transition:width .5s cubic-bezier(.3,.8,.3,1),background .5s ease}
+  .dots button.on i{width:22px;background:#ffffffe6}
+
+  #dbg{position:fixed;left:10px;top:calc(var(--top) + 60px);font:12px/1.35 ui-monospace,Consolas,monospace;
+    color:#ffffffb0;pointer-events:none;display:none;white-space:pre}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+
+<div class="top" id="top">
+  <div class="c1">сказал, что ты красивая: <b id="cnt">0</b> <span id="cntw">раз</span></div>
+  <div class="c2">следующий раз через <span id="tm">5:00</span></div>
+</div>
+
+<div class="bottom">
+  <div id="phs"></div>
+  <div class="hint" id="hint">нажимай</div>
+  <div class="dots" id="dots"></div>
+</div>
+<div id="dbg"></div>
+
+<script>
+'use strict';
+
+/* ================= ТЕКСТЫ — правь как хочешь ================= */
+const CONFIG = {
+  EVERY_MIN: 5,                    // раз в сколько минут приложение само говорит «ты красивая»
+  COMPLIMENT: 'ты красивая',
+  // shape: 0 — сердце, 1 — два кольца, 2 — морковка. Нажатие = следующая фраза,
+  // после последней фразы стекло перетекает в следующую фигуру.
+  SCENES: [
+    { shape: 0, phrases: ['ты красивая', 'очень красивая', 'не каждые 5 минут', 'а всегда',
+                       'и я не знаю почему нейросеть сделала сердечко в форме жопы, клянусь я не просил'] },
+    { shape: 1, phrases: ['я тебя очень сильно люблю', 'ты и я', 'как два звена', 'не расцепить'] },
+    { shape: 2, phrases: ['любовь', 'морковь', 'и тд и тп', 'твой хомяк'] },
+  ],
+};
+
+/* ================= TELEGRAM ================= */
+const TG = () => (window.Telegram && window.Telegram.WebApp) || null;
+const ver = v => { const w = TG(); try { return !!w && w.isVersionAtLeast(v); } catch (e) { return false; } };
+function tgInit() {
+  const w = TG(); if (!w || tgInit.done) return; tgInit.done = true;
+  try { w.ready(); w.expand(); } catch (e) {}
+  try { if (ver('7.7')) w.disableVerticalSwipes(); } catch (e) {}
+  try { w.setHeaderColor('#42303c'); w.setBackgroundColor('#42303c'); } catch (e) {}
+  try { if (ver('7.10')) w.setBottomBarColor('#98808a'); } catch (e) {}
+  try { if (ver('8.0') && /ios|android/.test(w.platform) && !w.isFullscreen) w.requestFullscreen(); } catch (e) {}
+  loadCloud();
+}
+window.__tgInit = tgInit;
+if (window.Telegram) tgInit();
+
+function hap(kind) {
+  const w = TG();
+  try {
+    if (w && w.HapticFeedback && ver('6.1')) {
+      if (kind === 'ok') w.HapticFeedback.notificationOccurred('success');
+      else if (kind === 'sel') w.HapticFeedback.selectionChanged();
+      else w.HapticFeedback.impactOccurred(kind || 'light');
+      return;
+    }
+  } catch (e) {}
+  try { navigator.vibrate && navigator.vibrate(12); } catch (e) {}
+}
+
+/* ================= СЧЁТЧИК ================= */
+let count = 0;
+try { count = +localStorage.getItem('cnt') || 0; } catch (e) {}
+function saveCount() {
+  try { localStorage.setItem('cnt', String(count)); } catch (e) {}
+  const w = TG();
+  try { if (w && w.CloudStorage && ver('6.9')) w.CloudStorage.setItem('cnt', String(count)); } catch (e) {}
+}
+function loadCloud() {
+  const w = TG();
+  try {
+    if (!(w && w.CloudStorage && ver('6.9'))) return;
+    w.CloudStorage.getItem('cnt', (err, v) => { const c = +v || 0; if (!err && c > count) { count = c; renderCount(false); } });
+  } catch (e) {}
+}
+const plural = n => { const a = n % 10, b = n % 100; return (a >= 2 && a <= 4 && (b < 10 || b >= 20)) ? 'раза' : 'раз'; };
+const elCnt = document.getElementById('cnt'), elCntW = document.getElementById('cntw');
+function renderCount(bump) {
+  elCnt.textContent = count; elCntW.textContent = plural(count);
+  if (bump) { elCnt.classList.add('bump'); setTimeout(() => elCnt.classList.remove('bump'), 320); }
+}
+renderCount(false);
+
+/* ================= ФРАЗЫ ================= */
+const elPhs = document.getElementById('phs');
+function showPhrase(text) {
+  for (const old of elPhs.querySelectorAll('.ph:not(.out)')) { old.classList.add('out'); setTimeout(() => old.remove(), 650); }
+  const el = document.createElement('div'); el.className = 'ph';
+  // длинная фраза — мельче шрифт, чтобы влезла в 3–4 строки
+  if (text.length > 26) el.style.fontSize = Math.max(0.46, Math.min(1, 26 / text.length * 1.7)).toFixed(2) + 'em';
+  text.split(' ').forEach((w, i) => {
+    if (i) el.appendChild(document.createTextNode(' '));
+    const s = document.createElement('span'); s.className = 'w'; s.textContent = w;
+    s.style.animationDelay = (0.06 + i * 0.08) + 's';
+    el.appendChild(s);
+  });
+  elPhs.appendChild(el);
+}
+function say(text) {
+  showPhrase(text);
+  if (/красив/i.test(text)) { count++; renderCount(true); saveCount(); }
+}
+
+/* ================= МАТЕМАТИКА ================= */
+const f = x => Number(x).toFixed(6);
+function Rx(a){const c=Math.cos(a),s=Math.sin(a);return[[1,0,0],[0,c,-s],[0,s,c]]}
+function Ry(a){const c=Math.cos(a),s=Math.sin(a);return[[c,0,s],[0,1,0],[-s,0,c]]}
+function Rz(a){const c=Math.cos(a),s=Math.sin(a);return[[c,-s,0],[s,c,0],[0,0,1]]}
+function mm(A,B){const C=[[0,0,0],[0,0,0],[0,0,0]];for(let i=0;i<3;i++)for(let j=0;j<3;j++)for(let k=0;k<3;k++)C[i][j]+=A[i][k]*B[k][j];return C}
+const mv=(R,v)=>[0,1,2].map(i=>R[i][0]*v[0]+R[i][1]*v[1]+R[i][2]*v[2]);
+// GLSL-литерал R^T (мир → локаль фигуры): столбцы R^T = строки R
+const glT = R => `mat3(${[...R[0],...R[1],...R[2]].map(f).join(',')})`;
+const v3 = a => `vec3(${a.map(f).join(',')})`;
+const clamp=(x,a,b)=>Math.min(b,Math.max(a,x));
+const ease=x=>x<0.5?4*x*x*x:1-Math.pow(-2*x+2,3)/2;
+
+/* ================= ФИГУРЫ ================= */
+const RINGS_R = mm(Rz(0.22), mm(Ry(-0.55), Rx(0.62)));
+const CARROT_R = mm(Rz(-0.62), Rx(0.32));
+const LEAF_BASE = [0, 0.80, 0];
+const LEAVES = [
+  { th:  0.66, ph:  0.55, len: 0.32, w: 0.115 },
+  { th:  0.02, ph:  0.0,  len: 0.40, w: 0.125 },
+  { th: -0.66, ph: -0.55, len: 0.32, w: 0.115 },
+].map(L => { const R = mm(Ry(L.ph), Rz(L.th)); const ax = mv(R, [0, 1, 0]);
+  return { R, c: LEAF_BASE.map((b, i) => b + ax[i] * L.len * 0.9), r: [L.w, L.len, 0.06] }; });
+
+/* ================= GL ================= */
+const cv = document.getElementById('c');
+let gl = null;
+try {
+  gl = cv.getContext('webgl2', { antialias: false, alpha: false, depth: false, stencil: false,
+    premultipliedAlpha: false, powerPreference: 'high-performance' });
+} catch (e) {}
+
+const CFG = {
+  IOR: 1.5, DISP: 0.012, BLUR: 0.006, LIGHT_T: 0.12, LIGHT_R: 1.0, LIFT_R: 0.024,
+  BUMP: 0.016, CLOUDS: 1.0, FINE: 0.8, FINE_FREQ: 6.0, CONE: 0.50,
+  FOV: 30, R_FIT: 1.42, BR: 1.55, MAX_PIXELS: 1.7e6,
+};
+for (const [k, v] of new URLSearchParams(location.search)) if (k in CFG && isFinite(+v)) CFG[k] = +v;
+
+const VS = `#version 300 es
+void main(){vec2 p=vec2((gl_VertexID<<1)&2,gl_VertexID&2);gl_Position=vec4(p*2.0-1.0,0.0,1.0);}`;
+
+const FS = `#version 300 es
+precision highp float;
+precision highp sampler3D;
+const float BR=${f(CFG.BR)};
+const vec3 REFL_LIFT=vec3(1.15,0.95,1.05)*${f(CFG.LIFT_R)};
+const float CONE=${f(CFG.CONE)};
+const float BUMP=${f(CFG.BUMP)}, CLOUDS=${f(CFG.CLOUDS)}, FINE=${f(CFG.FINE)}, FINE_FREQ=${f(CFG.FINE_FREQ)};
+const float TL=${f(CFG.LIGHT_T)}, RL=${f(CFG.LIGHT_R)};
+const float IOR=${f(CFG.IOR)}, DISP=${f(CFG.DISP)}, BLUR=${f(CFG.BLUR)};
+// поглощение на единицу толщины: цвет стекла
+const vec3 ABS_HEART=vec3(0.03,0.34,0.20);   // розовое
+const vec3 ABS_RINGS=vec3(0.03,0.10,0.30);   // шампань
+const vec3 ABS_ROOT =vec3(0.04,0.60,1.70);   // морковное
+const vec3 ABS_LEAF =vec3(3.20,0.45,2.40);   // зелёная ботва
+const float CARROT_DY=0.22;
+
+uniform vec2 uRes;
+uniform vec3 uCamPos;
+uniform float uTanH,uAspect,uTime,uS,uK;
+uniform int uA,uB;
+uniform mat3 uInv,uRot;
+uniform sampler3D uNoise,uGrad;
+out vec4 outColor;
+
+vec3 toLin(vec3 c){return pow(c/255.0,vec3(2.2));}
+
+vec4 fbmT(vec3 p,float sc,float bl){
+  vec4 s=vec4(0.0); float a=0.5, fr=sc;
+  for(int i=0;i<4;i++){
+    s+=a*(textureLod(uNoise,p*(fr/8.0),0.0)-0.5)*(1.0-smoothstep(0.3,1.2,bl*fr));
+    fr*=2.07; a*=0.52;
+  }
+  return 0.5+s*1.6;
+}
+
+/* ---------- геометрия ---------- */
+float dot2(vec3 v){return dot(v,v);}
+float smin(float a,float b,float k){float h=max(k-abs(a-b),0.0)/k;return min(a,b)-h*h*k*0.25;}
+// iq: конус со скруглёнными концами
+float sdRC(vec3 p,vec3 a,vec3 b,float r1,float r2){
+  vec3 ba=b-a; float l2=dot(ba,ba), rr=r1-r2, a2=l2-rr*rr, il2=1.0/l2;
+  vec3 pa=p-a; float y=dot(pa,ba), z=y-l2;
+  float x2=dot2(pa*l2-ba*y), y2=y*y*l2, z2=z*z*l2;
+  float k=sign(rr)*rr*rr*x2;
+  if(sign(z)*a2*z2>k) return sqrt(x2+z2)*il2-r2;
+  if(sign(y)*a2*y2<k) return sqrt(x2+y2)*il2-r1;
+  return (sqrt(x2*a2*il2)+y*rr)*il2-r1;
+}
+float sdEll(vec3 p,vec3 r){float k0=length(p/r);float k1=length(p/(r*r));return k0*(k0-1.0)/max(k1,1e-5);}
+
+float sdHeart(vec3 q){
+  q.y-=0.11; q.z*=1.32;
+  float a=sdRC(q,vec3(0.0,-0.97,0.0),vec3( 0.47,0.30,0.0),0.07,0.53);
+  float b=sdRC(q,vec3(0.0,-0.97,0.0),vec3(-0.47,0.30,0.0),0.07,0.53);
+  return smin(a,b,0.16)/1.32;
+}
+float sdRings(vec3 q){
+  q=${glT(RINGS_R)}*q/0.9;
+  vec3 a=q-vec3(-0.37,0.0,0.0); float da=length(vec2(length(a.xy)-0.62,a.z))-0.19;
+  vec3 b=q-vec3( 0.37,0.0,0.0); float db=length(vec2(length(b.xz)-0.62,b.y))-0.19;
+  return min(da,db)*0.9;
+}
+vec3 carrotLocal(vec3 q){vec3 c=${glT(CARROT_R)}*q/0.92; c.y+=CARROT_DY; return c;}
+float sdCarrot(vec3 q){
+  vec3 c=carrotLocal(q);
+  float r=sdRC(c,vec3(0.0,-1.15,0.0),vec3(0.0,0.48,0.0),0.045,0.36);
+  r+=0.006*sin(c.y*36.0)*smoothstep(0.55,0.2,c.y);              // кольца на корнеплоде
+  float l=1e5;
+${LEAVES.map(L => `  l=min(l,sdEll(${glT(L.R)}*(c-${v3(L.c)}),${v3(L.r)}));`).join('\n')}
+  return smin(r,l,0.10)*0.92*0.85;
+}
+float sdShape(int id,vec3 q){
+  if(id==0) return sdHeart(q);
+  if(id==1) return sdRings(q);
+  return sdCarrot(q);
+}
+float map(vec3 p){
+  vec3 q=uInv*p/uS;
+  float d=sdShape(uA,q);
+  if(uK>0.0005) d=mix(d,sdShape(uB,q),uK);
+  return d*uS;
+}
+vec3 absShape(int id,vec3 q){
+  if(id==0) return ABS_HEART;
+  if(id==1) return ABS_RINGS;
+  return mix(ABS_ROOT,ABS_LEAF,smoothstep(0.80,0.92,carrotLocal(q).y));
+}
+vec3 absAt(vec3 p){
+  vec3 q=uInv*p/uS;
+  vec3 a=absShape(uA,q);
+  if(uK>0.0005) a=mix(a,absShape(uB,q),uK);
+  return a;
+}
+vec3 nrm(vec3 p){
+  const vec2 e=vec2(1.0,-1.0)*0.0012;
+  vec3 n=normalize(e.xyy*map(p+e.xyy)+e.yyx*map(p+e.yyx)+e.yxy*map(p+e.yxy)+e.xxx*map(p+e.xxx));
+  // неровность ручного стекла, приклеена к фигуре
+  vec3 q=uInv*p/uS;
+  vec3 g=uRot*(textureLod(uGrad,q*(2.1/8.0),0.0).xyz*2.0-1.0)*BUMP*2.0;
+  return normalize(n-(g-n*dot(g,n)));
+}
+bool bounds(vec3 ro,vec3 rd,out float tn,out float tf){
+  float R=BR*uS, b=dot(ro,rd), c=dot(ro,ro)-R*R, h=b*b-c;
+  tn=1e9; tf=-1e9;
+  if(h<=0.0) return false;
+  h=sqrt(h); tn=-b-h; tf=-b+h;
+  return tf>0.0;
+}
+
+/* ---------- студия: тёплая пыльная роза ---------- */
+vec3 backdrop(vec2 S,float bl){
+  vec3 top=toLin(vec3(66.,48.,60.));
+  vec3 mid=toLin(vec3(110.,85.,98.));
+  vec3 bot=toLin(vec3(152.,128.,138.));
+  vec3 c=S.y>0.0?mix(mid,top,smoothstep(0.0,1.1,S.y)):mix(mid,bot,smoothstep(0.0,1.1,-S.y));
+  vec2 k=(S-vec2(uAspect,1.0))*vec2(0.75,1.0);
+  c=mix(c,toLin(vec3(46.,33.,43.)),0.8*(1.0-smoothstep(0.0,1.35,length(k))));
+  vec2 g=S-vec2(0.0,0.12);
+  c*=1.0+0.16*exp(-dot(g,g)*1.6);           // мягкое свечение за фигурой
+  float r=length(S/vec2(uAspect+0.6,1.6));
+  c*=mix(1.0,0.85,smoothstep(1.0,3.2,r));
+  vec2 e=abs(S)-vec2(uAspect,1.0);
+  float out1=max(e.x,e.y);
+  float sb=bl*2.0;
+  float card=smoothstep(0.24-sb,0.31+sb,out1)*(1.0-smoothstep(0.40-sb,0.58+sb,out1));
+  c=mix(c,toLin(vec3(14.,10.,13.)),card*0.5);
+  return c;
+}
+float box(vec2 xy,vec2 hs,float s){vec2 m=1.0-smoothstep(hs-s,hs+s,abs(xy));return m.x*m.y;}
+float panel(vec3 o,vec3 d,vec3 c,vec3 n,vec2 hs,float I,float bl){
+  float dn=dot(d,n);
+  if(dn>-1e-4) return 0.0;
+  float t=dot(c-o,n)/dn;
+  if(t<0.0) return 0.0;
+  vec3 u=abs(n.y)>0.99?vec3(1,0,0):normalize(cross(vec3(0,1,0),n));
+  vec3 v=cross(n,u);
+  vec3 h=o+d*t-c;
+  vec2 xy=vec2(dot(h,u),dot(h,v));
+  float s=0.07+bl*t*0.35;
+  float e=(hs.x/max(hs.x,s))*(hs.y/max(hs.y,s));
+  float hot=1.15-0.35*length(xy/max(hs,vec2(s)));
+  return I*e*max(hot,0.6)*box(xy,hs,s);
+}
+vec3 envBG(vec3 d,float bl){
+  float fz=-d.z;
+  vec3 c=mix(toLin(vec3(52.,40.,48.)),toLin(vec3(26.,19.,24.)),smoothstep(-0.2,0.8,d.y));
+  c=mix(c,toLin(vec3(44.,33.,40.)),smoothstep(-0.25,-0.7,d.y));
+  c=mix(c,toLin(vec3(64.,50.,58.)),smoothstep(0.15,0.75,d.z)*(1.0-smoothstep(0.35,0.9,abs(d.y))));
+  float wb=smoothstep(CONE-bl*0.6,0.85,fz);
+  if(fz>0.0) c=mix(c,backdrop(d.xy/max(fz,1e-3)/0.267949,bl),wb);
+  return c;
+}
+vec3 envN(vec3 d,float bl){
+  if(CLOUDS<=0.0) return vec3(0.5);
+  return fbmT(d+vec3(3.1,1.7,0.2),2.6,bl).xyz;
+}
+vec3 env(vec3 o,vec3 d,float bl,float lm,vec3 lift,vec3 nz){
+  vec3 c=envBG(d,bl);
+  float wb=smoothstep(CONE-bl*0.6,0.85,-d.z);
+  float n=mix(0.5,nz.x,CLOUDS), m=mix(0.5,nz.y,CLOUDS);
+  vec3 room=max(c,lift)*(0.3+1.4*n);
+  float cl=smoothstep(0.62,0.80,n*0.6+m*0.55);
+  room+=vec3(0.15,0.13,0.14)*CLOUDS*cl*cl*(0.6+0.4*smoothstep(-0.4,0.5,d.y));
+  float fine=CLOUDS>0.0?textureLod(uNoise,(d+vec3(1.3,7.1,2.9))*(FINE_FREQ/8.0),0.0).w:0.5;
+  float spk=smoothstep(0.70,0.74,fine)*(1.0-smoothstep(0.10,0.28,bl));
+  room+=vec3(0.6,0.56,0.57)*FINE*spk;
+  c=mix(room,c*(0.93+0.14*m)*(0.96+0.08*fine),wb);
+  float L=0.0;
+  L+=panel(o,d,vec3(-1.0,11.0,1.0), vec3(0,-1,0),                     vec2(5.0,2.0), 7.0,bl);
+  L+=panel(o,d,vec3(2.0,10.0,-6.0), normalize(vec3(-0.1,-0.8,0.6)),   vec2(6.0,0.3), 6.0,bl);
+  L+=panel(o,d,vec3(-12.0,3.0,1.0), normalize(vec3(1,-0.1,-0.05)),    vec2(0.5,6.0), 6.0,bl);
+  L+=panel(o,d,vec3(12.0,1.0,-3.0), normalize(vec3(-1,0,0.25)),       vec2(0.4,6.0), 5.0,bl);
+  L+=panel(o,d,vec3(8.0,8.0,-9.0),  normalize(vec3(-0.55,-0.5,0.66)), vec2(2.2,0.8), 6.0,bl);
+  L+=panel(o,d,vec3(-9.0,7.0,-8.0), normalize(vec3(0.6,-0.5,0.62)),   vec2(1.8,0.6), 5.0,bl);
+  L+=panel(o,d,vec3(-2.0,9.0,13.0), normalize(vec3(0.1,-0.62,-0.78)), vec2(6.0,2.6), 3.0,bl);
+  L+=panel(o,d,vec3(-11.0,7.0,-3.0),vec3(1,0,0),                      vec2(7.0,0.2), 3.0,bl);
+  L*=mix(1.0,0.6+0.8*nz.z,CLOUDS);
+  return c+vec3(L*lm)*vec3(1.0,0.975,0.97);
+}
+
+/* ---------- стекло: трассировка через объём ---------- */
+float fres(float c){float m=1.0-c,m2=m*m;return 0.04+0.96*m2*m2*m;}
+float gLost=0.0;
+float marchIn(vec3 p,vec3 rd){
+  float t=0.0;
+  for(int i=0;i<96;i++){
+    float d=-map(p+rd*t);
+    if(d<0.0006) return t;
+    t+=max(d,0.002);
+  }
+  gLost+=1.0;
+  return t;
+}
+bool marchOut(vec3 p,vec3 rd,out float t){
+  float tn,tf; t=0.0;
+  if(!bounds(p,rd,tn,tf)) return false;
+  t=max(tn,0.002);
+  for(int i=0;i<64;i++){
+    float d=map(p+rd*t);
+    if(d<0.0008) return true;
+    t+=d;
+    if(t>tf) return false;
+  }
+  return false;
+}
+vec3 shade(vec3 p,vec3 rd){
+  vec3 col=vec3(0.0),thr=vec3(1.0),ab=vec3(0.0);
+  bool inside=false;
+  float bl=0.0, chaos=0.0, rim=-1.0;
+  gLost=0.0;
+  const vec3 AVG=vec3(0.010,0.007,0.009);
+  for(int s=0;s<10;s++){
+    float d=map(p); vec3 n=nrm(p);
+    p-=n*d;
+    if(!inside){
+      float c=clamp(dot(-rd,n),0.0,1.0);
+      float F=fres(c);
+      if(rim<0.0) rim=1.0-smoothstep(0.12,0.5,c);
+      vec3 rf=reflect(rd,n);
+      col+=thr*F*env(p,rf,0.008,RL,REFL_LIFT,envN(rf,0.008));
+      thr*=1.0-F;
+      if(max(thr.r,max(thr.g,thr.b))<0.01) return col;
+      ab=absAt(p);
+      rd=refract(rd,n,1.0/IOR);
+      p-=n*0.004;
+      float t=marchIn(p,rd);
+      p+=rd*t; thr*=exp(-ab*t);
+      inside=true; bl+=BLUR;
+    }else{
+      vec3 rr=refract(rd,-n,IOR);
+      if(dot(rr,rr)<1e-6){
+        rd=reflect(rd,-n);
+        p-=n*0.004;
+        float t=marchIn(p,rd);
+        p+=rd*t; thr*=exp(-ab*t);
+        chaos+=1.0; bl+=BLUR*3.0;
+        continue;
+      }
+      chaos+=0.5;
+      float F=fres(clamp(dot(rr,n),0.0,1.0));
+      thr*=1.0-F; bl+=BLUR;
+      vec3 q=p+n*0.004;
+      float t;
+      if(marchOut(q,rr,t)){p=q+rr*t;rd=rr;inside=false;continue;}
+      vec3 rR=refract(rd,-n,IOR-DISP), rB=refract(rd,-n,IOR+DISP);
+      if(dot(rR,rR)<1e-6) rR=rr;
+      if(dot(rB,rB)<1e-6) rB=rr;
+      vec3 nz=envN(rr,bl);
+      vec3 e=vec3(env(q,rR,bl,TL,vec3(0),nz).r,env(q,rr,bl,TL,vec3(0),nz).g,env(q,rB,bl,TL,vec3(0),nz).b);
+      float k=max(rim*smoothstep(0.5,2.0,chaos)*0.7,smoothstep(2.5,5.0,chaos)*0.85);
+      e=mix(e,AVG,clamp(k+gLost,0.0,1.0));
+      return col+thr*e;
+    }
+  }
+  return col+thr*AVG;
+}
+vec3 tonemap(vec3 c){
+  float p=max(c.r,max(c.g,c.b));
+  const float K=0.72;
+  if(p<=K) return c;
+  float np=K+(1.0-K)*(1.0-exp(-(p-K)/(1.0-K)));
+  vec3 r=c*(np/p);
+  float g=1.0-1.0/(0.7*(p-np)+1.0);
+  return mix(r,vec3(np),g);
+}
+float hash12(vec2 p){vec3 p3=fract(vec3(p.xyx)*0.1031);p3+=dot(p3,p3.yzx+33.33);return fract((p3.x+p3.y)*p3.z);}
+
+void main(){
+  vec2 fc=gl_FragCoord.xy;
+  vec2 uv=(2.0*fc-uRes)/uRes.y;
+  vec3 ro=uCamPos;
+  vec3 rd=normalize(vec3(uv*uTanH,-1.0));
+  vec3 bg=envBG(rd,0.0);
+  vec3 col=bg;
+  float tn,tf;
+  if(bounds(ro,rd,tn,tf)){
+    float pa=2.0*uTanH/uRes.y;
+    float t=max(tn,0.0),bestR=1e9,bestT=t;
+    bool hit=false;
+    for(int i=0;i<100;i++){
+      float d=map(ro+rd*t);
+      float r=d/t;
+      if(r<bestR){bestR=r;bestT=t;}
+      if(d<0.00025*t){hit=true;break;}
+      t+=d;
+      if(t>tf) break;
+    }
+    if(hit) col=shade(ro+rd*t,rd);
+    else if(bestR<pa){
+      vec3 p=ro+rd*bestT; p-=nrm(p)*map(p);
+      float cov=1.0-bestR/pa; cov=cov*cov*(3.0-2.0*cov);
+      col=mix(bg,shade(p,rd),cov);
+    }
+  }
+  col=tonemap(col);
+  col=pow(max(col,0.0),vec3(1.0/2.2));
+  col+=(hash12(fc+fract(uTime*7.31)*91.7)+hash12(fc.yx+13.1)-1.0)/255.0;
+  outColor=vec4(col,1.0);
+}`;
+
+let U = {}, glOK = false;
+function compile(type, src) {
+  const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s);
+  if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s));
+  return s;
+}
+function bakeNoise(seed, grad) {
+  const S = 64, C = 8, V = S / C;
+  let st = seed >>> 0; const rnd = () => ((st = (Math.imul(st, 1664525) + 1013904223) >>> 0) / 4294967296);
+  const lat = new Float32Array(C * C * C * 4); for (let i = 0; i < lat.length; i++) lat[i] = rnd();
+  const L = (x, y, z, c) => lat[((((z % C) * C) + (y % C)) * C + (x % C)) * 4 + c];
+  const out = new Uint8Array(S * S * S * 4); let o = 0;
+  const q = w => w * w * w * (w * (w * 6 - 15) + 10), dq = w => 30 * w * w * (w * (w - 2) + 1);
+  for (let z = 0; z < S; z++) for (let y = 0; y < S; y++) for (let x = 0; x < S; x++, o += 4) {
+    const fx = (x + 0.5) / V, fy = (y + 0.5) / V, fz = (z + 0.5) / V;
+    const ix = Math.floor(fx), iy = Math.floor(fy), iz = Math.floor(fz);
+    const wx = fx - ix, wy = fy - iy, wz = fz - iz, ux = q(wx), uy = q(wy), uz = q(wz);
+    if (!grad) {
+      for (let c = 0; c < 4; c++) {
+        const a = L(ix, iy, iz, c), b = L(ix + 1, iy, iz, c), cc = L(ix, iy + 1, iz, c), d = L(ix + 1, iy + 1, iz, c);
+        const e = L(ix, iy, iz + 1, c), f2 = L(ix + 1, iy, iz + 1, c), g = L(ix, iy + 1, iz + 1, c), h = L(ix + 1, iy + 1, iz + 1, c);
+        const v = (a + (b - a) * ux) * (1 - uy) + (cc + (d - cc) * ux) * uy, w = (e + (f2 - e) * ux) * (1 - uy) + (g + (h - g) * ux) * uy;
+        out[o + c] = Math.round((v + (w - v) * uz) * 255);
+      }
+    } else {
+      const a = L(ix, iy, iz, 0), b = L(ix + 1, iy, iz, 0), c = L(ix, iy + 1, iz, 0), d = L(ix + 1, iy + 1, iz, 0);
+      const e = L(ix, iy, iz + 1, 0), f2 = L(ix + 1, iy, iz + 1, 0), g = L(ix, iy + 1, iz + 1, 0), h = L(ix + 1, iy + 1, iz + 1, 0);
+      const k1 = b - a, k2 = c - a, k3 = e - a, k4 = a - b - c + d, k5 = a - c - e + g, k6 = a - b - e + f2, k7 = -a + b + c - d + e - f2 - g + h;
+      const gx = dq(wx) * (k1 + k4 * uy + k6 * uz + k7 * uy * uz), gy = dq(wy) * (k2 + k5 * uz + k4 * ux + k7 * uz * ux), gz = dq(wz) * (k3 + k6 * ux + k5 * uy + k7 * ux * uy);
+      const enc = v => Math.round(clamp(v * 0.25 + 0.5, 0, 1) * 255);
+      out[o] = enc(gx); out[o + 1] = enc(gy); out[o + 2] = enc(gz); out[o + 3] = 255;
+    }
+  }
+  return out;
+}
+function upload3D(unit, data) {
+  const t = gl.createTexture();
+  gl.activeTexture(gl.TEXTURE0 + unit); gl.bindTexture(gl.TEXTURE_3D, t);
+  gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+  gl.texImage3D(gl.TEXTURE_3D, 0, gl.RGBA8, 64, 64, 64, 0, gl.RGBA, gl.UNSIGNED_BYTE, data);
+  gl.texParameteri(gl.TEXTURE_3D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_3D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+  for (const w of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T, gl.TEXTURE_WRAP_R]) gl.texParameteri(gl.TEXTURE_3D, w, gl.REPEAT);
+}
+function initGL() {
+  if (!gl) return false;
+  try {
+    const prog = gl.createProgram();
+    gl.attachShader(prog, compile(gl.VERTEX_SHADER, VS));
+    gl.attachShader(prog, compile(gl.FRAGMENT_SHADER, FS));
+    gl.linkProgram(prog);
+    if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(prog));
+    gl.useProgram(prog);
+    gl.bindVertexArray(gl.createVertexArray());
+    ['uRes','uCamPos','uTanH','uAspect','uTime','uS','uK','uA','uB','uInv','uRot','uNoise','uGrad']
+      .forEach(n => U[n] = gl.getUniformLocation(prog, n));
+    upload3D(0, bakeNoise(1337, false));
+    upload3D(1, bakeNoise(7331, true));
+    gl.uniform1i(U.uNoise, 0); gl.uniform1i(U.uGrad, 1);
+    return true;
+  } catch (e) { console.error(e); return false; }
+}
+glOK = initGL();
+if (!glOK) cv.style.display = 'none';
+cv.addEventListener('webglcontextlost', e => { e.preventDefault(); glOK = false; });
+cv.addEventListener('webglcontextrestored', () => { glOK = initGL(); });
+
+/* ================= КАМЕРА / РАЗМЕР ================= */
+const tanH = Math.tan(CFG.FOV * Math.PI / 360);
+let cssW = 1, cssH = 1, aspect = 1, scale = 1, maxScale = 1, camPos = [0, 0, 10];
+function resize() {
+  cssW = Math.max(1, innerWidth); cssH = Math.max(1, innerHeight);
+  aspect = cssW / cssH;
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  maxScale = Math.min(dpr, Math.sqrt(CFG.MAX_PIXELS / (cssW * cssH)));
+  const q = parseFloat(new URLSearchParams(location.search).get('q'));
+  if (q > 0) maxScale = q;
+  if (!resize.done) { scale = Math.min(maxScale, 1.5); resize.done = true; }
+  scale = Math.min(scale, maxScale);
+  applyScale();
+  const dist = CFG.R_FIT / (tanH * Math.min(aspect, 0.8));
+  const lift = aspect < 1 ? 0.15 : 0.09;              // фигура чуть выше центра — снизу текст
+  camPos = [0, -lift * dist * tanH, dist];
+}
+function applyScale() {
+  const w = Math.max(2, Math.round(cssW * scale)), h = Math.max(2, Math.round(cssH * scale));
+  if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; }
+}
+addEventListener('resize', resize);
+resize();
+
+/* ================= СЦЕНЫ И МОРФ ================= */
+const SC = CONFIG.SCENES;
+let scene = 0, pi = 0;
+const morph = { active: false, from: SC[0].shape, to: SC[0].shape, t: 0, dur: 1.7 };
+let pendingCompliment = false;
+
+const elDots = document.getElementById('dots');
+SC.forEach((s, i) => {
+  const b = document.createElement('button'); b.setAttribute('aria-label', 'сцена ' + (i + 1));
+  b.appendChild(document.createElement('i'));
+  b.addEventListener('click', e => { e.stopPropagation(); if (i !== scene && !morph.active) { goScene(i); hideHint(); } });
+  elDots.appendChild(b);
+});
+function updateDots() { [...elDots.children].forEach((b, i) => b.classList.toggle('on', i === scene)); }
+updateDots();
+
+function goScene(i, phrase) {
+  const fromShape = morph.active ? morph.to : SC[scene].shape;
+  scene = i; pi = 0;
+  if (SC[i].shape !== fromShape) {
+    morph.active = true; morph.from = fromShape; morph.to = SC[i].shape; morph.t = 0;
+  }
+  say(phrase || SC[i].phrases[0]);
+  hap('sel'); updateDots();
+}
+
+/* ================= ПУЛЬС, ВРАЩЕНИЕ ================= */
+const st = { t: 0, yaw: 0, yawV: 0, pitch: 0, pitchV: 0, px: 0, pv: 0, drag: null };
+function beat(double) {
+  st.pv += 0.95;
+  if (double) setTimeout(() => { st.pv += 0.65; }, 190);
+}
+
+let hinted = false;
+function hideHint() { if (!hinted) { hinted = true; document.getElementById('hint').classList.add('off'); } }
+
+function tap() {
+  hideHint();
+  if (morph.active) { beat(false); hap('light'); return; }
+  pi++;
+  if (pi >= SC[scene].phrases.length) { goScene((scene + 1) % SC.length); beat(false); return; }
+  say(SC[scene].phrases[pi]);
+  beat(SC[scene].shape === 0);
+  hap('medium');
+}
+function compliment() {
+  if (morph.active) { pendingCompliment = true; return; }
+  if (SC[scene].shape !== 0) goScene(SC.findIndex(s => s.shape === 0) || 0, CONFIG.COMPLIMENT);
+  else { pi = 0; say(CONFIG.COMPLIMENT); }
+  beat(true);
+  setTimeout(() => hap('ok'), 60);
+}
+
+cv.addEventListener('pointerdown', e => {
+  try { cv.setPointerCapture(e.pointerId); } catch (_) {}
+  st.drag = { id: e.pointerId, x0: e.clientX, y0: e.clientY, x: e.clientX, y: e.clientY, t0: performance.now(), t: performance.now(), moved: false };
+  st.yawV *= 0.3;
+});
+cv.addEventListener('pointermove', e => {
+  const d = st.drag; if (!d || d.id !== e.pointerId) return;
+  const now = performance.now();
+  const dx = e.clientX - d.x, dy = e.clientY - d.y;
+  if (!d.moved && Math.hypot(e.clientX - d.x0, e.clientY - d.y0) > 9) d.moved = true;
+  if (d.moved) {
+    const k = 6.2 / Math.max(320, Math.min(cssW, 700));
+    st.yaw += dx * k;
+    st.pitch = clamp(st.pitch + dy * k * 0.6, -0.9, 0.9);
+    const edt = Math.max(8, now - d.t) / 1000;
+    st.yawV = clamp(st.yawV * 0.5 + (dx * k / edt) * 0.5, -9, 9);
+    st.pitchV = clamp(st.pitchV * 0.5 + (dy * k * 0.6 / edt) * 0.5, -5, 5);
+  }
+  d.x = e.clientX; d.y = e.clientY; d.t = now;
+});
+function release(e) {
+  const d = st.drag; if (!d || (e && d.id !== e.pointerId)) return;
+  const now = performance.now();
+  if (!d.moved && now - d.t0 < 500) tap();
+  else if (now - d.t > 90) { st.yawV = 0; st.pitchV = 0; }
+  st.drag = null;
+}
+cv.addEventListener('pointerup', release);
+cv.addEventListener('pointercancel', release);
+// без WebGL нажимаем по всему экрану
+document.body.addEventListener('click', e => { if (!glOK && e.target === document.body) tap(); });
+
+/* ================= ТАЙМЕР «КАЖДЫЕ 5 МИНУТ» ================= */
+const PERIOD = CONFIG.EVERY_MIN * 60 * 1000;
+let nextAt = Date.now() + PERIOD;
+const elTm = document.getElementById('tm');
+setInterval(() => {
+  let left = nextAt - Date.now();
+  if (left <= 0) { nextAt = Date.now() + PERIOD; left = PERIOD; compliment(); }
+  const s = Math.ceil(left / 1000);
+  elTm.textContent = Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0');
+}, 250);
+
+/* ================= ЦИКЛ ================= */
+const DEBUG = new URLSearchParams(location.search).has('debug');
+const dbg = document.getElementById('dbg'); if (DEBUG) dbg.style.display = 'block';
+let last = performance.now(), ftAvg = 16.7, slowT = 0, fastT = 0, frames = 0;
+const inv = new Float32Array(9), rot = new Float32Array(9);
+
+function frame(now) {
+  const dt = Math.min(0.1, (now - last) / 1000); last = now;
+  st.t += dt;
+
+  // вращение по инерции; наклон возвращается сам
+  if (!st.drag) {
+    st.yaw += st.yawV * dt; st.yawV *= Math.exp(-1.5 * dt);
+    st.pitch += st.pitchV * dt; st.pitchV *= Math.exp(-3 * dt);
+    st.pitch += (0 - st.pitch) * (1 - Math.exp(-1.6 * dt));
+  }
+  // пульс — пружина
+  for (let i = 0, n = Math.ceil(dt / (1 / 240)); i < n; i++) {
+    const h = dt / n; st.pv += (-300 * st.px - 12 * st.pv) * h; st.px += st.pv * h;
+  }
+  // морф
+  let k = 0, spin = 0;
+  if (morph.active) {
+    morph.t += dt;
+    const x = clamp(morph.t / morph.dur, 0, 1);
+    k = ease(x); spin = k * Math.PI * 2;
+    if (x >= 1) {
+      morph.active = false; morph.from = morph.to; k = 0; spin = 0;
+      if (pendingCompliment) { pendingCompliment = false; setTimeout(compliment, 250); }
+    }
+  }
+
+  if (glOK) {
+    const yaw = st.yaw + 0.42 * Math.sin(st.t * 0.42) + spin;
+    const pitch = st.pitch + 0.13 * Math.sin(st.t * 0.31 + 1.0) + 0.06;
+    const cy = Math.cos(yaw), sy = Math.sin(yaw), cx = Math.cos(pitch), sx = Math.sin(pitch);
+    // R = Ry(yaw)·Rx(pitch); uInv = Rᵀ, uRot = R (по столбцам)
+    inv.set([cy, sy * sx, sy * cx, 0, cx, -sx, -sy, cy * sx, cy * cx]);
+    rot.set([cy, 0, -sy, sy * sx, cx, cy * sx, sy * cx, -sx, cy * cx]);
+    const s = 1 + st.px * (morph.active ? 0.4 : 1);
+
+    gl.viewport(0, 0, cv.width, cv.height);
+    gl.uniform2f(U.uRes, cv.width, cv.height);
+    gl.uniform3fv(U.uCamPos, camPos);
+    gl.uniform1f(U.uTanH, tanH); gl.uniform1f(U.uAspect, aspect); gl.uniform1f(U.uTime, st.t);
+    gl.uniform1f(U.uS, s); gl.uniform1f(U.uK, k);
+    gl.uniform1i(U.uA, morph.from); gl.uniform1i(U.uB, morph.to);
+    gl.uniformMatrix3fv(U.uInv, false, inv); gl.uniformMatrix3fv(U.uRot, false, rot);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+
+    // разрешение подстраивается под видеокарту телефона
+    const valid = !document.hidden && dt < 0.25;
+    if (valid) { ftAvg = ftAvg * 0.92 + dt * 1000 * 0.08; frames++; }
+    if (valid && frames > 40) {
+      if (ftAvg > 24) { slowT += dt; fastT = 0; } else if (ftAvg < 17.5) { fastT += dt; slowT = 0; } else { slowT = 0; fastT = 0; }
+      if (slowT > 0.6 && scale > 0.45) { scale = Math.max(0.45, scale * 0.86); applyScale(); slowT = 0; frames = 0; }
+      if (fastT > 3 && scale < maxScale) { scale = Math.min(maxScale, scale * 1.08); applyScale(); fastT = 0; frames = 0; }
+    }
+    if (DEBUG) dbg.textContent = `${(1000 / ftAvg).toFixed(0)} fps\nscale ${scale.toFixed(2)}  ${cv.width}×${cv.height}`;
+    if (!cv.classList.contains('on')) cv.classList.add('on');
+  }
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+
+/* ================= СТАРТ ================= */
+setTimeout(() => {
+  document.getElementById('top').classList.add('on');
+  say(SC[0].phrases[0]);
+  beat(true);
+}, 700);
+</script>
+</body>
+</html>
